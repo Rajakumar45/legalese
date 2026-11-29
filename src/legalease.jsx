@@ -7,27 +7,11 @@ import { useState, useRef, useEffect } from "react";
 // and call it from the relevant service function below.
 // ============================================================
 const API_CONFIG = {
-  ANTHROPIC: {
-    endpoint: "https://api.anthropic.com/v1/messages",
-    model: "claude-sonnet-4-20250514",
-    systemPrompt: `You are LEGALEASE AI, an expert legal assistant specializing in Indian law and the Constitution of India.
-
-Your role:
-1. Carefully analyze the legal problem described by the user.
-2. Provide clear, empathetic guidance based on Indian law (IPC, CPC, CrPC, specific Acts).
-3. Reference specific Articles of the Indian Constitution when relevant (e.g., Article 21, 14, 32, 226).
-4. Identify the case category from: Criminal, Civil, Family, Property, Labour, Consumer, Constitutional, or Corporate.
-5. Recommend what type of lawyer the user should consult.
-6. Outline practical next steps (e.g., file FIR, approach consumer forum, send legal notice).
-
-Always structure your response clearly with these sections:
-**Legal Analysis:** [your analysis]
-**Relevant Laws / Constitutional Articles:** [list articles and Acts]
-**Case Category:** [single category]
-**Recommended Next Steps:** [numbered list]
-**Disclaimer:** [brief reminder this is informational, not legal advice]
-
-Use plain, clear language. Be empathetic and thorough.`,
+  // Legal chat goes through our own server route (src/setupProxy.js), which
+  // holds ANTHROPIC_API_KEY and the system prompt. Never put the key in
+  // REACT_APP_* variables: those are bundled into the browser.
+  CHAT: {
+    endpoint: "/api/chat",
   },
 
   // ============================================================
@@ -72,19 +56,22 @@ Use plain, clear language. Be empathetic and thorough.`,
 // ============================================================
 const Services = {
   async legalChat(conversationHistory, userMessage) {
-    const response = await fetch(API_CONFIG.ANTHROPIC.endpoint, {
+    const response = await fetch(API_CONFIG.CHAT.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: API_CONFIG.ANTHROPIC.model,
-        max_tokens: 1000,
-        system: API_CONFIG.ANTHROPIC.systemPrompt,
         messages: [...conversationHistory, { role: "user", content: userMessage }],
       }),
     });
-    const data = await response.json();
-    if (!data.content) throw new Error("Invalid response");
-    return data.content.map((b) => b.text || "").join("");
+
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(data?.error || `Chat request failed (${response.status} ${response.statusText})`);
+    }
+    if (typeof data?.text !== "string" || !data.text) {
+      throw new Error("Chat server returned an empty response");
+    }
+    return data.truncated ? `${data.text}\n\n*(Response was cut off — ask me to continue.)*` : data.text;
   },
 
   // Placeholder: fetch eCourts case status
@@ -112,14 +99,14 @@ const CATEGORIES = [
 ];
 
 const COLOR = {
-  coral:  { bg: "#FAECE7", text: "#993C1D" },
-  blue:   { bg: "#E6F1FB", text: "#185FA5" },
-  pink:   { bg: "#FBEAF0", text: "#993556" },
-  amber:  { bg: "#FAEEDA", text: "#854F0B" },
-  green:  { bg: "#EAF3DE", text: "#3B6D11" },
-  teal:   { bg: "#E1F5EE", text: "#0F6E56" },
-  purple: { bg: "#EEEDFE", text: "#534AB7" },
-  gray:   { bg: "#F1EFE8", text: "#5F5E5A" },
+  coral:  { bg: "#F6E3DA", text: "#A9583E" },
+  blue:   { bg: "#EFE6D6", text: "#6B5A3E" },
+  pink:   { bg: "#F3E1DC", text: "#9A4A3F" },
+  amber:  { bg: "#F8EAD4", text: "#8A5A1C" },
+  green:  { bg: "#E4EFE5", text: "#3E7A4C" },
+  teal:   { bg: "#E0F0EC", text: "#2F7A6B" },
+  purple: { bg: "#EDE4E1", text: "#6E4A4A" },
+  gray:   { bg: "#EFE9DE", text: "#6C6A64" },
 };
 
 const LAWYERS = [
@@ -174,13 +161,16 @@ export default function LegalEase() {
     setInput("");
     setLoading(true);
     try {
-      const history = messages.slice(1).map(m => ({ role:m.role, content:m.content }));
+      const history = messages.slice(1).filter(m => !m.error).map(m => ({ role: m.role, content: m.content }));
       const aiText = await Services.legalChat(history, text);
       const match = CATEGORIES.find(c => aiText.toLowerCase().includes(c.name.toLowerCase()));
       if (match) setSuggestedCat(match.name);
-      setMessages(p => [...p, { role:"assistant", content:aiText, ts:new Date() }]);
-    } catch {
-      setMessages(p => [...p, { role:"assistant", content:"I'm having trouble connecting right now. Please try again shortly.", ts:new Date() }]);
+      setMessages(p => [...p, { role: "assistant", content: aiText, ts: new Date() }]);
+    } catch (error) {
+      console.error("AI chat failed:", error);
+      const message = error?.message || "I'm having trouble connecting right now. Please try again shortly.";
+      // Drop the unanswered user turn so the next request still alternates user/assistant.
+      setMessages(p => [...p.slice(0, -1), { role: "user", content: text, ts: new Date(), error: true }, { role: "assistant", content: `AI connection failed: ${message}`, ts: new Date(), error: true }]);
     }
     setLoading(false);
   };
@@ -201,36 +191,36 @@ export default function LegalEase() {
   const formatMsg = (content) => {
     return content.split("\n").map((line, i) => {
       if (line.startsWith("**") && line.endsWith("**")) {
-        return <p key={i} style={{ fontWeight:500, color:"var(--color-text-primary)", margin:"10px 0 2px", fontSize:13 }}>{line.slice(2,-2)}</p>;
+        return <p key={i} style={{ fontWeight:500, color:"var(--color-text-primary)", margin:"12px 0 2px", fontSize:15 }}>{line.slice(2,-2)}</p>;
       }
       if (line.startsWith("**") && line.includes("**")) {
         const endIdx = line.indexOf("**", 2);
         const bold = line.slice(2, endIdx);
         const rest = line.slice(endIdx + 2);
-        return <p key={i} style={{ margin:"8px 0 2px", fontSize:13, color:"var(--color-text-primary)" }}><strong style={{fontWeight:500}}>{bold}</strong>{rest}</p>;
+        return <p key={i} style={{ margin:"8px 0 2px", fontSize:15, color:"var(--color-text-primary)" }}><strong style={{fontWeight:500}}>{bold}</strong>{rest}</p>;
       }
       if (line.startsWith("•") || line.match(/^\d+\./)) {
-        return <p key={i} style={{ margin:"2px 0", fontSize:13, color:"var(--color-text-secondary)", paddingLeft:8 }}>{line}</p>;
+        return <p key={i} style={{ margin:"2px 0", fontSize:15, color:"var(--color-text-body)", paddingLeft:8 }}>{line}</p>;
       }
       if (!line.trim()) return <div key={i} style={{height:4}} />;
-      return <p key={i} style={{ margin:"2px 0", fontSize:13, lineHeight:1.7, color:"var(--color-text-primary)" }}>{line}</p>;
+      return <p key={i} style={{ margin:"2px 0", fontSize:15, lineHeight:1.6, color:"var(--color-text-primary)" }}>{line}</p>;
     });
   };
 
   return (
-    <div style={{ fontFamily:"var(--font-sans)", display:"flex", flexDirection:"column", minHeight:"600px", background:"var(--color-background-tertiary)" }}>
+    <div style={{ fontFamily:"var(--font-sans)", display:"flex", flexDirection:"column", minHeight:"100vh", background:"var(--color-background-primary)" }}>
 
       {/* ── HEADER ── */}
-      <header style={{ background:"var(--color-background-primary)", borderBottom:"0.5px solid var(--color-border-tertiary)", padding:"10px 20px", display:"flex", alignItems:"center", justifyContent:"space-between", gap:12 }}>
+      <header style={{ background:"var(--color-background-primary)", borderBottom:"1px solid var(--color-border-tertiary)", padding:"12px 24px", minHeight:40, display:"flex", alignItems:"center", justifyContent:"space-between", gap:12, flexWrap:"wrap" }}>
         <div style={{ display:"flex", alignItems:"center", gap:10 }}>
-          <div style={{ width:30, height:30, borderRadius:"var(--border-radius-md)", background:"#2C2C2A", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>
-            <i className="ti ti-gavel" style={{ fontSize:15, color:"#EF9F27" }} aria-hidden="true" />
+          <div style={{ width:32, height:32, borderRadius:"var(--border-radius-md)", background:"var(--color-primary)", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>
+            <i className="ti ti-gavel" style={{ fontSize:16, color:"var(--color-on-primary)" }} aria-hidden="true" />
           </div>
           <div>
-            <div style={{ fontSize:15, fontWeight:500, lineHeight:1, letterSpacing:"0.06em", color:"var(--color-text-primary)" }}>
-              LEGAL<span style={{ color:"#BA7517" }}>EASE</span>
+            <div style={{ fontFamily:"var(--font-serif)", fontSize:22, fontWeight:600, lineHeight:1, letterSpacing:"-0.01em", color:"var(--color-text-primary)" }}>
+              Legal<span style={{ color:"var(--color-primary)" }}>Ease</span>
             </div>
-            <div style={{ fontSize:10, color:"var(--color-text-tertiary)", marginTop:1 }}>Indian Legal Platform</div>
+            <div style={{ fontSize:12, fontWeight:500, color:"var(--color-text-tertiary)", marginTop:3 }}>Indian Legal Platform</div>
           </div>
         </div>
 
@@ -241,15 +231,15 @@ export default function LegalEase() {
             ["lawyers",      "ti-users",          "Lawyers"],
             ["constitution", "ti-book",           "Constitution"],
           ].map(([t, icon, label]) => (
-            <button key={t} onClick={() => setTab(t)} style={{ padding:"6px 12px", border: tab===t ? "0.5px solid var(--color-border-primary)" : "0.5px solid transparent", borderRadius:"var(--border-radius-md)", background: tab===t ? "var(--color-background-secondary)" : "transparent", color: tab===t ? "var(--color-text-primary)" : "var(--color-text-secondary)", fontSize:12, cursor:"pointer", display:"flex", alignItems:"center", gap:5 }}>
-              <i className={`ti ${icon}`} style={{ fontSize:13 }} aria-hidden="true" />
+            <button key={t} onClick={() => setTab(t)} style={{ padding:"8px 14px", border:"none", borderRadius:"var(--border-radius-md)", background: tab===t ? "var(--color-background-secondary)" : "transparent", color: tab===t ? "var(--color-text-primary)" : "var(--color-text-secondary)", fontSize:14, cursor:"pointer", display:"flex", alignItems:"center", gap:5 }}>
+              <i className={`ti ${icon}`} style={{ fontSize:15 }} aria-hidden="true" />
               <span style={{ display:"inline" }}>{label}</span>
             </button>
           ))}
         </nav>
 
-        <div style={{ display:"flex", alignItems:"center", gap:5, fontSize:11, color:"var(--color-text-secondary)" }}>
-          <span style={{ width:6, height:6, borderRadius:"50%", background:"#639922", display:"inline-block" }} />
+        <div style={{ display:"flex", alignItems:"center", gap:6, fontSize:13, fontWeight:500, color:"var(--color-text-secondary)" }}>
+          <span style={{ width:7, height:7, borderRadius:"50%", background:"var(--color-accent-teal)", display:"inline-block" }} />
           AI Online
         </div>
       </header>
@@ -259,48 +249,48 @@ export default function LegalEase() {
 
         {/* ────────────── HOME ────────────── */}
         {tab === "home" && (
-          <div style={{ maxWidth:680, margin:"0 auto", padding:"2rem 1rem 3rem" }}>
+          <div style={{ maxWidth:880, margin:"0 auto", padding:"72px 16px 96px" }}>
 
-            <div style={{ textAlign:"center", marginBottom:"2.5rem" }}>
-              <div style={{ display:"inline-flex", alignItems:"center", gap:5, padding:"3px 12px", background:"#FAEEDA", borderRadius:20, fontSize:11, color:"#854F0B", marginBottom:"1rem" }}>
-                <i className="ti ti-map-pin" style={{ fontSize:11 }} aria-hidden="true" />
+            <div style={{ textAlign:"center", marginBottom:64 }}>
+              <div style={{ display:"inline-flex", alignItems:"center", gap:5, padding:"4px 12px", background:"var(--color-background-secondary)", borderRadius:"var(--border-radius-pill)", fontSize:13, fontWeight:500, color:"var(--color-text-primary)", marginBottom:24 }}>
+                <i className="ti ti-map-pin" style={{ fontSize:13 }} aria-hidden="true" />
                 Powered by Indian Constitution & Law
               </div>
-              <h1 style={{ fontSize:26, fontWeight:500, marginBottom:8, lineHeight:1.3, color:"var(--color-text-primary)" }}>
+              <h1 style={{ fontSize:"clamp(40px, 8vw, 68px)", margin:"0 0 20px", lineHeight:1.02, letterSpacing:"-0.02em" }}>
                 Your Legal Rights,<br />
-                <span style={{ color:"#BA7517" }}>Understood.</span>
+                <span style={{ color:"var(--color-primary)" }}>Understood.</span>
               </h1>
-              <p style={{ fontSize:14, color:"var(--color-text-secondary)", maxWidth:440, margin:"0 auto 1.5rem", lineHeight:1.8 }}>
+              <p style={{ fontSize:17, color:"var(--color-text-body)", maxWidth:520, margin:"0 auto 32px", lineHeight:1.55 }}>
                 AI-powered legal guidance grounded in the Constitution of India.
                 Understand your rights, get case analysis, and find the right lawyer.
               </p>
-              <button onClick={() => setTab("chat")} style={{ padding:"9px 22px", background:"#2C2C2A", color:"#EF9F27", border:"none", borderRadius:"var(--border-radius-md)", fontSize:13, fontWeight:500, cursor:"pointer" }}>
+              <button className="le-btn-primary" onClick={() => setTab("chat")} style={{ padding:"12px 20px", minHeight:40, background:"var(--color-primary)", color:"var(--color-on-primary)", border:"none", borderRadius:"var(--border-radius-md)", fontSize:14, cursor:"pointer" }}>
                 Describe Your Problem ↗
               </button>
             </div>
 
-            <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(150px, 1fr))", gap:8, marginBottom:"1.75rem" }}>
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(180px, 1fr))", gap:12, marginBottom:48 }}>
               {CATEGORIES.map(cat => (
-                <div key={cat.name} onClick={() => { setTab("lawyers"); setFilterCat(cat.name); }} style={{ padding:"12px", background:"var(--color-background-primary)", border:"0.5px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-lg)", cursor:"pointer" }}>
-                  <div style={{ width:30, height:30, borderRadius:"var(--border-radius-md)", background:COLOR[cat.color].bg, display:"flex", alignItems:"center", justifyContent:"center", marginBottom:8 }}>
-                    <i className={`ti ${cat.icon}`} style={{ fontSize:15, color:COLOR[cat.color].text }} aria-hidden="true" />
+                <div key={cat.name} onClick={() => { setTab("lawyers"); setFilterCat(cat.name); }} role="button" tabIndex={0} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setTab("lawyers"); setFilterCat(cat.name); } }} style={{ padding:20, background:"var(--color-background-secondary)", borderRadius:"var(--border-radius-lg)", cursor:"pointer" }}>
+                  <div style={{ width:36, height:36, borderRadius:"var(--border-radius-md)", background:COLOR[cat.color].bg, display:"flex", alignItems:"center", justifyContent:"center", marginBottom:12 }}>
+                    <i className={`ti ${cat.icon}`} style={{ fontSize:18, color:COLOR[cat.color].text }} aria-hidden="true" />
                   </div>
-                  <p style={{ fontWeight:500, fontSize:12, margin:"0 0 2px", color:"var(--color-text-primary)" }}>{cat.name}</p>
-                  <p style={{ fontSize:11, color:"var(--color-text-secondary)", margin:0, lineHeight:1.5 }}>{cat.desc}</p>
+                  <p style={{ fontWeight:500, fontSize:16, margin:"0 0 4px", color:"var(--color-text-primary)" }}>{cat.name}</p>
+                  <p style={{ fontSize:14, color:"var(--color-text-secondary)", margin:0, lineHeight:1.5 }}>{cat.desc}</p>
                 </div>
               ))}
             </div>
 
-            <div style={{ display:"grid", gridTemplateColumns:"repeat(3, minmax(0,1fr))", gap:8 }}>
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(220px, 1fr))", gap:12 }}>
               {[
                 ["ti-robot",      "AI Case Analysis",       "Instant legal assessment under Indian law"],
                 ["ti-book",       "Constitution-backed",    "Cites relevant Articles of the Indian Constitution"],
                 ["ti-user-check", "Verified Lawyers",       "Connects you to specialists matching your case type"],
               ].map(([icon, title, desc]) => (
-                <div key={title} style={{ padding:"1rem", background:"var(--color-background-primary)", border:"0.5px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-lg)" }}>
-                  <i className={`ti ${icon}`} style={{ fontSize:18, color:"var(--color-text-secondary)", display:"block", marginBottom:8 }} aria-hidden="true" />
-                  <p style={{ fontWeight:500, fontSize:12, margin:"0 0 3px", color:"var(--color-text-primary)" }}>{title}</p>
-                  <p style={{ fontSize:11, color:"var(--color-text-secondary)", margin:0, lineHeight:1.6 }}>{desc}</p>
+                <div key={title} style={{ padding:24, background:"var(--color-background-primary)", border:"1px solid var(--color-border-secondary)", borderRadius:"var(--border-radius-lg)" }}>
+                  <i className={`ti ${icon}`} style={{ fontSize:22, color:"var(--color-primary)", display:"block", marginBottom:12 }} aria-hidden="true" />
+                  <p style={{ fontWeight:500, fontSize:16, margin:"0 0 4px", color:"var(--color-text-primary)" }}>{title}</p>
+                  <p style={{ fontSize:14, color:"var(--color-text-secondary)", margin:0, lineHeight:1.55 }}>{desc}</p>
                 </div>
               ))}
             </div>
@@ -309,15 +299,15 @@ export default function LegalEase() {
 
         {/* ────────────── CHAT ────────────── */}
         {tab === "chat" && (
-          <div style={{ display:"flex", flexDirection:"column", height:"calc(100vh - 52px)" }}>
+          <div style={{ display:"flex", flexDirection:"column", height:"calc(100vh - 66px)" }}>
 
             {suggestedCat && (
-              <div style={{ padding:"7px 20px", background:"var(--color-background-info)", borderBottom:"0.5px solid var(--color-border-info)", display:"flex", alignItems:"center", justifyContent:"space-between", gap:8 }}>
-                <span style={{ fontSize:12, color:"var(--color-text-info)" }}>
+              <div style={{ padding:"7px 20px", background:"var(--color-background-info)", borderBottom:"1px solid var(--color-border-info)", display:"flex", alignItems:"center", justifyContent:"space-between", gap:8 }}>
+                <span style={{ fontSize:14, color:"var(--color-text-info)" }}>
                   <i className="ti ti-sparkles" style={{ fontSize:12, marginRight:5 }} aria-hidden="true" />
                   Case identified as <strong style={{fontWeight:500}}>{suggestedCat}</strong> law — lawyers pre-filtered for you
                 </span>
-                <button onClick={() => { setTab("lawyers"); setFilterCat(suggestedCat); }} style={{ fontSize:11, padding:"3px 10px", background:"transparent", border:"0.5px solid var(--color-border-info)", borderRadius:"var(--border-radius-md)", color:"var(--color-text-info)", cursor:"pointer" }}>
+                <button onClick={() => { setTab("lawyers"); setFilterCat(suggestedCat); }} style={{ fontSize:13, padding:"4px 12px", background:"transparent", border:"1px solid var(--color-border-info)", borderRadius:"var(--border-radius-md)", color:"var(--color-text-info)", cursor:"pointer" }}>
                   View Lawyers ↗
                 </button>
               </div>
@@ -327,14 +317,14 @@ export default function LegalEase() {
               <div style={{ maxWidth:620, margin:"0 auto", display:"flex", flexDirection:"column", gap:14 }}>
                 {messages.map((msg, i) => (
                   <div key={i} style={{ display:"flex", gap:8, flexDirection: msg.role==="user" ? "row-reverse" : "row", alignItems:"flex-start" }}>
-                    <div style={{ width:26, height:26, borderRadius:"50%", background: msg.role==="user" ? "#2C2C2A" : "#FAEEDA", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, marginTop:2 }}>
-                      <i className={`ti ${msg.role==="user" ? "ti-user" : "ti-robot"}`} style={{ fontSize:12, color: msg.role==="user" ? "#EF9F27" : "#BA7517" }} aria-hidden="true" />
+                    <div style={{ width:26, height:26, borderRadius:"50%", background: msg.role==="user" ? "var(--color-surface-dark)" : "var(--color-background-info)", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, marginTop:2 }}>
+                      <i className={`ti ${msg.role==="user" ? "ti-user" : "ti-robot"}`} style={{ fontSize:12, color: msg.role==="user" ? "var(--color-text-on-dark)" : "var(--color-primary)" }} aria-hidden="true" />
                     </div>
-                    <div style={{ maxWidth:"85%", padding:"10px 13px", background:"var(--color-background-primary)", border:"0.5px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-lg)" }}>
+                    <div style={{ maxWidth:"85%", padding:"12px 16px", background: msg.role==="user" ? "var(--color-background-secondary)" : "var(--color-background-primary)", border: msg.role==="user" ? "1px solid transparent" : "1px solid var(--color-border-secondary)", borderRadius:"var(--border-radius-lg)" }}>
                       {msg.role === "assistant" ? formatMsg(msg.content) : (
-                        <p style={{ margin:0, fontSize:13, lineHeight:1.7, color:"var(--color-text-primary)" }}>{msg.content}</p>
+                        <p style={{ margin:0, fontSize:15, lineHeight:1.6, color:"var(--color-text-primary)" }}>{msg.content}</p>
                       )}
-                      <div style={{ fontSize:10, color:"var(--color-text-tertiary)", marginTop:5 }}>
+                      <div style={{ fontSize:12, color:"var(--color-text-tertiary)", marginTop:6 }}>
                         {msg.ts?.toLocaleTimeString("en-IN", { hour:"2-digit", minute:"2-digit" })}
                       </div>
                     </div>
@@ -343,10 +333,10 @@ export default function LegalEase() {
 
                 {loading && (
                   <div style={{ display:"flex", gap:8, alignItems:"flex-start" }}>
-                    <div style={{ width:26, height:26, borderRadius:"50%", background:"#FAEEDA", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, marginTop:2 }}>
-                      <i className="ti ti-robot" style={{ fontSize:12, color:"#BA7517" }} aria-hidden="true" />
+                    <div style={{ width:26, height:26, borderRadius:"50%", background:"var(--color-background-info)", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, marginTop:2 }}>
+                      <i className="ti ti-robot" style={{ fontSize:12, color:"var(--color-primary)" }} aria-hidden="true" />
                     </div>
-                    <div style={{ padding:"10px 13px", background:"var(--color-background-primary)", border:"0.5px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-lg)", fontSize:12, color:"var(--color-text-secondary)" }}>
+                    <div style={{ padding:"10px 13px", background:"var(--color-background-primary)", border:"1px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-lg)", fontSize:14, color:"var(--color-text-secondary)" }}>
                       Analyzing under Indian law...
                     </div>
                   </div>
@@ -355,31 +345,33 @@ export default function LegalEase() {
               </div>
             </div>
 
-            <div style={{ borderTop:"0.5px solid var(--color-border-tertiary)", padding:"12px 20px", background:"var(--color-background-primary)" }}>
+            <div style={{ borderTop:"1px solid var(--color-border-tertiary)", padding:"12px 20px", background:"var(--color-background-primary)" }}>
               <div style={{ maxWidth:620, margin:"0 auto", display:"flex", gap:8 }}>
                 <textarea
                   value={input}
                   onChange={e => setInput(e.target.value)}
                   onKeyDown={handleKey}
                   placeholder="Describe your legal situation in detail... (e.g. 'My landlord is refusing to return my security deposit after I vacated...')"
-                  style={{ flex:1, padding:"8px 12px", border:"0.5px solid var(--color-border-secondary)", borderRadius:"var(--border-radius-md)", fontSize:13, resize:"none", height:68, fontFamily:"var(--font-sans)", background:"var(--color-background-primary)", color:"var(--color-text-primary)", lineHeight:1.6 }}
+                  style={{ flex:1, padding:"8px 12px", border:"1px solid var(--color-border-secondary)", borderRadius:"var(--border-radius-md)", fontSize:15, resize:"none", height:72, fontFamily:"var(--font-sans)", background:"var(--color-background-primary)", color:"var(--color-text-primary)", lineHeight:1.6 }}
                 />
                 <div style={{ display:"flex", flexDirection:"column", gap:5 }}>
                   <button
+                    className="le-btn-primary"
+                    aria-label="Send message"
                     onClick={sendMessage}
                     disabled={loading || !input.trim()}
-                    style={{ padding:"8px 14px", background: loading || !input.trim() ? "var(--color-background-secondary)" : "#2C2C2A", color: loading || !input.trim() ? "var(--color-text-tertiary)" : "#EF9F27", border:"none", borderRadius:"var(--border-radius-md)", cursor: loading || !input.trim() ? "not-allowed" : "pointer", flex:1, fontSize:13 }}>
+                    style={{ padding:"8px 14px", background: loading || !input.trim() ? "var(--color-primary-disabled)" : "var(--color-primary)", color: loading || !input.trim() ? "var(--color-text-secondary)" : "var(--color-on-primary)", border:"none", borderRadius:"var(--border-radius-md)", cursor: loading || !input.trim() ? "not-allowed" : "pointer", flex:1, fontSize:13 }}>
                     <i className="ti ti-send" style={{ fontSize:14 }} aria-hidden="true" />
                   </button>
                   <button
                     onClick={() => { setMessages([{ role:"assistant", content:WELCOME, ts:new Date() }]); setSuggestedCat(null); }}
                     title="New conversation"
-                    style={{ padding:"7px", background:"transparent", border:"0.5px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-md)", cursor:"pointer", color:"var(--color-text-tertiary)", fontSize:11 }}>
+                    style={{ padding:"7px", background:"transparent", border:"1px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-md)", cursor:"pointer", color:"var(--color-text-tertiary)", fontSize:11 }}>
                     <i className="ti ti-refresh" style={{ fontSize:13 }} aria-hidden="true" />
                   </button>
                 </div>
               </div>
-              <p style={{ fontSize:10, color:"var(--color-text-tertiary)", textAlign:"center", marginTop:5, maxWidth:620, margin:"5px auto 0" }}>
+              <p style={{ fontSize:12, color:"var(--color-text-tertiary)", textAlign:"center", marginTop:5, maxWidth:620, margin:"5px auto 0" }}>
                 For informational purposes only — not a substitute for professional legal advice. Consult a qualified advocate for your specific situation.
               </p>
             </div>
@@ -388,13 +380,13 @@ export default function LegalEase() {
 
         {/* ────────────── LAWYERS ────────────── */}
         {tab === "lawyers" && (
-          <div style={{ maxWidth:680, margin:"0 auto", padding:"1.5rem 1rem 2rem" }}>
-            <div style={{ marginBottom:"1.25rem" }}>
-              <h2 style={{ fontSize:17, fontWeight:500, margin:"0 0 3px", color:"var(--color-text-primary)" }}>Find a Lawyer</h2>
-              <p style={{ fontSize:12, color:"var(--color-text-secondary)", marginBottom:12 }}>Verified advocates across India — filter by your case category</p>
+          <div style={{ maxWidth:760, margin:"0 auto", padding:"48px 16px 96px" }}>
+            <div style={{ marginBottom:24 }}>
+              <h2 style={{ fontSize:36, margin:"0 0 6px", lineHeight:1.1, letterSpacing:"-0.015em" }}>Find a Lawyer</h2>
+              <p style={{ fontSize:15, color:"var(--color-text-secondary)", margin:"0 0 20px" }}>Verified advocates across India — filter by your case category</p>
               <div style={{ display:"flex", gap:5, flexWrap:"wrap" }}>
                 {["All", ...CATEGORIES.map(c => c.name)].map(cat => (
-                  <button key={cat} onClick={() => setFilterCat(cat)} style={{ padding:"4px 11px", borderRadius:20, fontSize:11, border: filterCat===cat ? "0.5px solid var(--color-border-primary)" : "0.5px solid var(--color-border-tertiary)", background: filterCat===cat ? "var(--color-background-secondary)" : "transparent", color: filterCat===cat ? "var(--color-text-primary)" : "var(--color-text-secondary)", cursor:"pointer" }}>
+                  <button key={cat} onClick={() => setFilterCat(cat)} style={{ padding:"6px 14px", borderRadius:"var(--border-radius-md)", fontSize:13, border: filterCat===cat ? "1px solid transparent" : "1px solid var(--color-border-secondary)", background: filterCat===cat ? "var(--color-background-secondary)" : "transparent", color: filterCat===cat ? "var(--color-text-primary)" : "var(--color-text-secondary)", cursor:"pointer" }}>
                     {cat}
                   </button>
                 ))}
@@ -406,20 +398,20 @@ export default function LegalEase() {
                 const cat = catFor(lawyer.category);
                 const c   = cat ? COLOR[cat.color] : COLOR.gray;
                 return (
-                  <div key={lawyer.id} style={{ padding:"1rem 1.25rem", background:"var(--color-background-primary)", border:"0.5px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-lg)" }}>
+                  <div key={lawyer.id} style={{ padding:24, background:"var(--color-background-primary)", border:"1px solid var(--color-border-secondary)", borderRadius:"var(--border-radius-lg)" }}>
                     <div style={{ display:"flex", gap:12 }}>
-                      <div style={{ width:38, height:38, borderRadius:"50%", background:c.bg, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, fontSize:12, fontWeight:500, color:c.text }}>
+                      <div style={{ width:40, height:40, borderRadius:"50%", background:c.bg, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0, fontSize:14, fontWeight:500, color:c.text }}>
                         {initials(lawyer.name)}
                       </div>
                       <div style={{ flex:1, minWidth:0 }}>
                         <div style={{ display:"flex", justifyContent:"space-between", gap:8, flexWrap:"wrap", marginBottom:3 }}>
                           <div>
-                            <p style={{ fontWeight:500, fontSize:13, margin:"0 0 1px", color:"var(--color-text-primary)" }}>{lawyer.name}</p>
-                            <p style={{ fontSize:11, color:"var(--color-text-secondary)", margin:0 }}>{lawyer.specialization}</p>
+                            <p style={{ fontWeight:500, fontSize:16, margin:"0 0 2px", color:"var(--color-text-primary)" }}>{lawyer.name}</p>
+                            <p style={{ fontSize:14, color:"var(--color-text-secondary)", margin:0 }}>{lawyer.specialization}</p>
                           </div>
                           <div style={{ display:"flex", gap:5, alignItems:"center", flexShrink:0 }}>
-                            <span style={{ fontSize:10, padding:"2px 7px", borderRadius:"var(--border-radius-md)", background:c.bg, color:c.text }}>{lawyer.category}</span>
-                            <span style={{ fontSize:10, padding:"2px 7px", borderRadius:"var(--border-radius-md)", background: lawyer.available ? "#EAF3DE" : "#FCEBEB", color: lawyer.available ? "#3B6D11" : "#A32D2D" }}>
+                            <span style={{ fontSize:12, fontWeight:500, padding:"3px 10px", borderRadius:"var(--border-radius-pill)", background:c.bg, color:c.text }}>{lawyer.category}</span>
+                            <span style={{ fontSize:12, fontWeight:500, padding:"3px 10px", borderRadius:"var(--border-radius-pill)", background: lawyer.available ? "#E4EFE5" : "#F6E1E1", color: lawyer.available ? "#3E7A4C" : "#A33A3A" }}>
                               {lawyer.available ? "Available" : "Busy"}
                             </span>
                           </div>
@@ -432,24 +424,24 @@ export default function LegalEase() {
                             ["ti-map-pin",          lawyer.location],
                             ["ti-currency-rupee",   lawyer.fee],
                           ].map(([icon, val]) => (
-                            <span key={val} style={{ fontSize:11, color:"var(--color-text-secondary)", display:"flex", alignItems:"center", gap:3 }}>
-                              <i className={`ti ${icon}`} style={{ fontSize:11 }} aria-hidden="true" />{val}
+                            <span key={val} style={{ fontSize:13, color:"var(--color-text-secondary)", display:"flex", alignItems:"center", gap:4 }}>
+                              <i className={`ti ${icon}`} style={{ fontSize:14 }} aria-hidden="true" />{val}
                             </span>
                           ))}
                         </div>
 
-                        <div style={{ display:"flex", gap:5, flexWrap:"wrap", marginTop:4 }}>
-                          <button style={{ fontSize:11, padding:"4px 12px", background:"#2C2C2A", color:"#EF9F27", border:"none", borderRadius:"var(--border-radius-md)", cursor:"pointer", display:"flex", alignItems:"center", gap:4 }}>
-                            <i className="ti ti-phone" style={{ fontSize:11 }} aria-hidden="true" />Contact
+                        <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"center", marginTop:8 }}>
+                          <button className="le-btn-primary" style={{ fontSize:13, padding:"8px 14px", background:"var(--color-primary)", color:"var(--color-on-primary)", border:"none", borderRadius:"var(--border-radius-md)", cursor:"pointer", display:"flex", alignItems:"center", gap:4 }}>
+                            <i className="ti ti-phone" style={{ fontSize:14 }} aria-hidden="true" />Contact
                           </button>
                           <button
                             onClick={() => { setTab("chat"); setInput(`I need guidance about a ${lawyer.category} law matter. Can you help me understand my options and whether I should consult a specialist like ${lawyer.name}?`); }}
-                            style={{ fontSize:11, padding:"4px 12px", background:"transparent", border:"0.5px solid var(--color-border-secondary)", borderRadius:"var(--border-radius-md)", color:"var(--color-text-secondary)", cursor:"pointer" }}>
+                            style={{ fontSize:13, padding:"8px 14px", background:"var(--color-background-primary)", border:"1px solid var(--color-border-secondary)", borderRadius:"var(--border-radius-md)", color:"var(--color-text-primary)", cursor:"pointer" }}>
                             Ask AI about this case ↗
                           </button>
                           <div style={{ marginLeft:"auto", display:"flex", gap:4 }}>
                             {lawyer.langs.map(l => (
-                              <span key={l} style={{ fontSize:10, padding:"2px 6px", background:"var(--color-background-secondary)", borderRadius:"var(--border-radius-md)", color:"var(--color-text-tertiary)" }}>{l}</span>
+                              <span key={l} style={{ fontSize:12, padding:"3px 8px", background:"var(--color-background-secondary)", borderRadius:"var(--border-radius-md)", color:"var(--color-text-tertiary)" }}>{l}</span>
                             ))}
                           </div>
                         </div>
@@ -463,7 +455,7 @@ export default function LegalEase() {
             {filteredLawyers.length === 0 && (
               <div style={{ textAlign:"center", padding:"3rem 1rem", color:"var(--color-text-secondary)" }}>
                 <i className="ti ti-users-off" style={{ fontSize:32, display:"block", marginBottom:8 }} aria-hidden="true" />
-                <p style={{ fontSize:13, margin:0 }}>No lawyers found for this category yet.</p>
+                <p style={{ fontSize:15, margin:0 }}>No lawyers found for this category yet.</p>
               </div>
             )}
           </div>
@@ -471,31 +463,31 @@ export default function LegalEase() {
 
         {/* ────────────── CONSTITUTION ────────────── */}
         {tab === "constitution" && (
-          <div style={{ maxWidth:680, margin:"0 auto", padding:"1.5rem 1rem 2rem" }}>
-            <h2 style={{ fontSize:17, fontWeight:500, margin:"0 0 3px", color:"var(--color-text-primary)" }}>Indian Constitution & Laws</h2>
-            <p style={{ fontSize:12, color:"var(--color-text-secondary)", marginBottom:"1.25rem" }}>Key provisions cited in everyday legal cases — click any article to expand</p>
+          <div style={{ maxWidth:760, margin:"0 auto", padding:"48px 16px 96px" }}>
+            <h2 style={{ fontSize:36, margin:"0 0 6px", lineHeight:1.1, letterSpacing:"-0.015em" }}>Indian Constitution & Laws</h2>
+            <p style={{ fontSize:15, color:"var(--color-text-secondary)", margin:"0 0 24px" }}>Key provisions cited in everyday legal cases — click any article to expand</p>
 
-            <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+            <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
               {CONSTITUTION.map((ref, i) => {
                 const open = expandedConst === i;
                 return (
-                  <div key={i} style={{ background:"var(--color-background-primary)", border:"0.5px solid var(--color-border-tertiary)", borderRadius:"var(--border-radius-lg)", overflow:"hidden" }}>
-                    <div onClick={() => setExpandedConst(open ? null : i)} style={{ padding:"12px 16px", display:"flex", alignItems:"center", gap:12, cursor:"pointer" }}>
-                      <div style={{ padding:"3px 9px", background:"#FAEEDA", borderRadius:"var(--border-radius-md)", fontSize:10, fontWeight:500, color:"#854F0B", flexShrink:0, whiteSpace:"nowrap" }}>
+                  <div key={i} style={{ background:"var(--color-background-primary)", border:"1px solid var(--color-border-secondary)", borderRadius:"var(--border-radius-lg)", overflow:"hidden" }}>
+                    <div role="button" tabIndex={0} aria-expanded={open} onClick={() => setExpandedConst(open ? null : i)} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setExpandedConst(open ? null : i); } }} style={{ padding:"16px 20px", display:"flex", alignItems:"center", gap:12, cursor:"pointer" }}>
+                      <div style={{ padding:"4px 12px", background:"var(--color-background-info)", borderRadius:"var(--border-radius-pill)", fontSize:12, fontWeight:500, color:"var(--color-text-info)", flexShrink:0, whiteSpace:"nowrap" }}>
                         {ref.article}
                       </div>
                       <div style={{ flex:1, minWidth:0 }}>
-                        <p style={{ fontWeight:500, fontSize:13, margin:"0 0 1px", color:"var(--color-text-primary)" }}>{ref.title}</p>
-                        <p style={{ fontSize:11, color:"var(--color-text-secondary)", margin:0 }}>{ref.category}</p>
+                        <p style={{ fontWeight:500, fontSize:16, margin:"0 0 2px", color:"var(--color-text-primary)" }}>{ref.title}</p>
+                        <p style={{ fontSize:13, color:"var(--color-text-secondary)", margin:0 }}>{ref.category}</p>
                       </div>
                       <i className={`ti ${open ? "ti-chevron-up" : "ti-chevron-down"}`} style={{ fontSize:14, color:"var(--color-text-tertiary)", flexShrink:0 }} aria-hidden="true" />
                     </div>
                     {open && (
-                      <div style={{ padding:"0 16px 14px", borderTop:"0.5px solid var(--color-border-tertiary)" }}>
-                        <p style={{ fontSize:13, color:"var(--color-text-secondary)", margin:"10px 0 10px", lineHeight:1.7 }}>{ref.desc}</p>
+                      <div style={{ padding:"0 20px 18px", borderTop:"1px solid var(--color-border-tertiary)" }}>
+                        <p style={{ fontSize:15, color:"var(--color-text-body)", margin:"14px 0", lineHeight:1.6 }}>{ref.desc}</p>
                         <button
                           onClick={() => { setTab("chat"); setInput(`Explain ${ref.article} — ${ref.title} of Indian law in detail, with practical examples of when it applies.`); }}
-                          style={{ fontSize:11, padding:"5px 13px", background:"#2C2C2A", color:"#EF9F27", border:"none", borderRadius:"var(--border-radius-md)", cursor:"pointer" }}>
+                          className="le-btn-primary" style={{ fontSize:13, padding:"8px 14px", background:"var(--color-primary)", color:"var(--color-on-primary)", border:"none", borderRadius:"var(--border-radius-md)", cursor:"pointer" }}>
                           Ask AI to explain this ↗
                         </button>
                       </div>
@@ -505,15 +497,15 @@ export default function LegalEase() {
               })}
             </div>
 
-            <div style={{ marginTop:"1.5rem", padding:"1rem 1.25rem", background:"var(--color-background-secondary)", borderRadius:"var(--border-radius-lg)", border:"0.5px solid var(--color-border-tertiary)" }}>
-              <p style={{ fontSize:13, fontWeight:500, margin:"0 0 4px", color:"var(--color-text-primary)" }}>
-                <i className="ti ti-info-circle" style={{ fontSize:13, marginRight:5 }} aria-hidden="true" />
+            <div style={{ marginTop:48, padding:32, background:"var(--color-surface-dark)", borderRadius:"var(--border-radius-lg)" }}>
+              <p style={{ fontFamily:"var(--font-serif)", fontSize:26, fontWeight:500, margin:"0 0 8px", lineHeight:1.2, color:"var(--color-text-on-dark)" }}>
+                <i className="ti ti-info-circle" style={{ fontSize:20, marginRight:8, color:"var(--color-primary)" }} aria-hidden="true" />
                 Want deeper guidance?
               </p>
-              <p style={{ fontSize:12, color:"var(--color-text-secondary)", margin:"0 0 10px", lineHeight:1.6 }}>
+              <p style={{ fontSize:15, color:"var(--color-text-on-dark-soft)", margin:"0 0 20px", lineHeight:1.55 }}>
                 Ask LEGALEASE AI to explain any article, section, or Act in the context of your specific situation.
               </p>
-              <button onClick={() => setTab("chat")} style={{ fontSize:12, padding:"6px 16px", background:"#2C2C2A", color:"#EF9F27", border:"none", borderRadius:"var(--border-radius-md)", cursor:"pointer" }}>
+              <button className="le-btn-primary" onClick={() => setTab("chat")} style={{ fontSize:14, padding:"12px 20px", background:"var(--color-primary)", color:"var(--color-on-primary)", border:"none", borderRadius:"var(--border-radius-md)", cursor:"pointer" }}>
                 Go to Legal Chat ↗
               </button>
             </div>

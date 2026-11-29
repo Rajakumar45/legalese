@@ -1,13 +1,98 @@
+/* ============================================================
+   Design tokens — based on the "Claude" DESIGN.md from getdesign.md
+   (warm cream canvas, coral primary, serif display + sans body).
+   ============================================================ */
+:root {
+  /* Brand */
+  --color-primary: #cc785c;
+  --color-primary-active: #a9583e;
+  --color-primary-disabled: #e6dfd8;
+  --color-on-primary: #ffffff;
+  --color-accent-teal: #5db8a6;
+  --color-accent-amber: #e8a55a;
+
+  /* Text */
+  --color-text-primary: #141413;   /* ink */
+  --color-text-strong: #252523;    /* body-strong */
+  --color-text-body: #3d3d3a;      /* body */
+  --color-text-secondary: #6c6a64; /* muted */
+  --color-text-tertiary: #8e8b82;  /* muted-soft */
+  --color-text-on-dark: #faf9f5;
+  --color-text-on-dark-soft: #a09d96;
+
+  /* Surfaces */
+  --color-background-primary: #faf9f5;   /* canvas */
+  --color-background-secondary: #efe9de; /* surface-card */
+  --color-background-tertiary: #f5f0e8;  /* surface-soft */
+  --color-background-strong: #e8e0d2;    /* surface-cream-strong */
+  --color-surface-dark: #181715;
+  --color-surface-dark-elevated: #252320;
+
+  /* Borders */
+  --color-border-primary: #d9cfc2;
+  --color-border-secondary: #e6dfd8; /* hairline */
+  --color-border-tertiary: #ebe6df;  /* hairline-soft */
+
+  /* Semantic */
+  --color-success: #5db872;
+  --color-warning: #d4a017;
+  --color-error: #c64545;
+  --color-background-info: #f6e6dd;  /* coral tint for callout strips */
+  --color-border-info: #e8c4b3;
+  --color-text-info: #a9583e;
+
+  /* Typography — Copernicus/StyreneB are licensed; open substitutes first */
+  --font-serif: "Cormorant Garamond", "EB Garamond", Garamond, "Times New Roman", serif;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Radius */
+  --border-radius-sm: 6px;
+  --border-radius-md: 8px;
+  --border-radius-lg: 12px;
+  --border-radius-xl: 16px;
+  --border-radius-pill: 9999px;
+
+  --focus-ring: 0 0 0 3px rgba(204, 120, 92, 0.15);
+}
+
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+  font-family: var(--font-sans);
+  background: var(--color-background-primary);
+  color: var(--color-text-body);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
+h1, h2, h3, .le-display {
+  font-family: var(--font-serif);
+  font-weight: 500; /* Cormorant reads thin at 400; spec: never bold */
+  color: var(--color-text-primary);
+}
+
 code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+  font-family: var(--font-mono);
+}
+
+button {
+  font-family: var(--font-sans);
+  font-weight: 500;
+}
+
+/* Only the primary button has a pressed state, per the spec */
+.le-btn-primary:active:not(:disabled) {
+  background: var(--color-primary-active) !important;
+}
+
+textarea:focus {
+  outline: none;
+  border-color: var(--color-primary) !important;
+  box-shadow: var(--focus-ring);
+}
+
+button:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
